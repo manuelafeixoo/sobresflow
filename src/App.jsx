@@ -24,8 +24,7 @@ import {
 } from 'lucide-react';
 
 const SUPABASE_URL = 'https://fuvqysijitzfirsefilt.supabase.co';
-const SUPABASE_ANON_KEY =
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZ1dnF5c2lqaXR6Zmlyc2VmaWx0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1NzQ2NTUsImV4cCI6MjExMjE1MDY1NX0.Bdz0hJtLJ-vYE4RsEQQ8Qv8UtCj1xAjgkw--cHWVpZ4';
+const SUPABASE_ANON_KEY = 'sb_publishable_5QxgsLT9ffqvMKhcyfyKOA_UtmfbwAP';
 const SHARED_SPACE_ID = 'hogar-principal';
 const TABLE_NAME = 'sobresflow_spaces';
 const STORAGE_KEY = 'sobresflow_full_v1';
