@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { createClient } from '@supabase/supabase-js';
 import {
   Wallet,
   Plus,
@@ -22,7 +23,13 @@ import {
   Landmark,
 } from 'lucide-react';
 
+const SUPABASE_URL = 'https://fuvqysijitzfirsefilt.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_5QxgsLT9ffqvMKhcyfyKOA_UtmfbwAP';
+const SHARED_SPACE_ID = 'hogar-principal';
+const TABLE_NAME = 'sobresflow_spaces';
 const STORAGE_KEY = 'sobresflow_full_v1';
+
+const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 const ICONS = [
   '🏠',
@@ -149,25 +156,173 @@ const eur = (n) =>
 
 const uid = (prefix) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
+const normalizeState = (rawObj) => ({
+  ...INITIAL_DATA,
+  ...(rawObj || {}),
+  accounts: Array.isArray(rawObj?.accounts) ? rawObj.accounts : INITIAL_DATA.accounts,
+  envelopes: Array.isArray(rawObj?.envelopes) ? rawObj.envelopes : INITIAL_DATA.envelopes,
+  transactions: Array.isArray(rawObj?.transactions)
+    ? rawObj.transactions
+    : INITIAL_DATA.transactions,
+  recurring: Array.isArray(rawObj?.recurring) ? rawObj.recurring : INITIAL_DATA.recurring,
+  monthClosures: Array.isArray(rawObj?.monthClosures)
+    ? rawObj.monthClosures
+    : INITIAL_DATA.monthClosures,
+});
+
 export default function App() {
   const [darkMode, setDarkMode] = useState(false);
   const [tab, setTab] = useState('dashboard');
+  const [syncStatus, setSyncStatus] = useState('conectando'); // conectando | sincronizado | guardando | sin-conexion
+
+  const skipNextCloudPushRef = useRef(false);
+  const isSavingRef = useRef(false);
 
   const [state, setState] = useState(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw);
-        return { ...INITIAL_DATA, ...parsed };
+        return normalizeState(JSON.parse(raw));
       }
     } catch (_) {}
     return INITIAL_DATA;
   });
 
+  // Cargar espacio compartido desde Supabase + escuchar cambios en tiempo real
   useEffect(() => {
+    let active = true;
+
+    const loadSharedSpace = async () => {
+      try {
+        const { data, error } = await supabase
+          .from(TABLE_NAME)
+          .select('data')
+          .eq('id', SHARED_SPACE_ID)
+          .maybeSingle();
+
+        if (!active) return;
+        if (error) {
+          setSyncStatus('sin-conexion');
+          return;
+        }
+
+        if (data?.data) {
+          const remoteState = normalizeState(data.data);
+          skipNextCloudPushRef.current = true;
+          setState(remoteState);
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(remoteState));
+          setSyncStatus('sincronizado');
+        } else {
+          // Crear fila inicial del espacio compartido si todavía no existe
+          const fallbackLocal = normalizeState(
+            (() => {
+              try {
+                const r = localStorage.getItem(STORAGE_KEY);
+                return r ? JSON.parse(r) : INITIAL_DATA;
+              } catch (_) {
+                return INITIAL_DATA;
+              }
+            })()
+          );
+          await supabase.from(TABLE_NAME).upsert(
+            {
+              id: SHARED_SPACE_ID,
+              data: fallbackLocal,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'id' }
+          );
+          if (active) setSyncStatus('sincronizado');
+        }
+      } catch (_) {
+        if (active) setSyncStatus('sin-conexion');
+      }
+    };
+
+    loadSharedSpace();
+
+    const channel = supabase
+      .channel(`sobresflow-${SHARED_SPACE_ID}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: TABLE_NAME,
+          filter: `id=eq.${SHARED_SPACE_ID}`,
+        },
+        (payload) => {
+          if (!active || isSavingRef.current) return;
+          const nextData = payload.new?.data;
+          if (!nextData) return;
+          const remoteState = normalizeState(nextData);
+          const currentSerialized = JSON.stringify(state);
+          const remoteSerialized = JSON.stringify(remoteState);
+          if (currentSerialized !== remoteSerialized) {
+            skipNextCloudPushRef.current = true;
+            setState(remoteState);
+            localStorage.setItem(STORAGE_KEY, remoteSerialized);
+            setSyncStatus('sincronizado');
+          }
+        }
+      )
+      .subscribe((status) => {
+        if (!active) return;
+        if (status === 'SUBSCRIBED') {
+          setSyncStatus((prev) => (prev === 'conectando' ? 'sincronizado' : prev));
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          setSyncStatus('sin-conexion');
+        }
+      });
+
+    return () => {
+      active = false;
+      supabase.removeChannel(channel);
+    };
+  }, []);
+
+  // Guardar en localStorage y sincronizar con Supabase al cambiar el estado
+  useEffect(() => {
+    const serialized = JSON.stringify(state);
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(STORAGE_KEY, serialized);
     } catch (_) {}
+
+    if (skipNextCloudPushRef.current) {
+      skipNextCloudPushRef.current = false;
+      return;
+    }
+
+    let cancelled = false;
+    const pushToCloud = async () => {
+      isSavingRef.current = true;
+      setSyncStatus('guardando');
+      try {
+        const { error } = await supabase.from(TABLE_NAME).upsert(
+          {
+            id: SHARED_SPACE_ID,
+            data: state,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'id' }
+        );
+        if (!cancelled) {
+          setSyncStatus(error ? 'sin-conexion' : 'sincronizado');
+        }
+      } catch (_) {
+        if (!cancelled) setSyncStatus('sin-conexion');
+      } finally {
+        setTimeout(() => {
+          isSavingRef.current = false;
+        }, 250);
+      }
+    };
+
+    const timer = setTimeout(pushToCloud, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [state]);
 
   // Dashboard filters & sort
@@ -751,7 +906,7 @@ export default function App() {
       try {
         const parsed = JSON.parse(String(reader.result));
         if (parsed && Array.isArray(parsed.envelopes) && Array.isArray(parsed.accounts)) {
-          setState({ ...INITIAL_DATA, ...parsed });
+          setState(normalizeState(parsed));
         }
       } catch (_) {}
     };
@@ -816,6 +971,15 @@ export default function App() {
     { id: 'reports', label: 'Reportes', icon: PieChart },
   ];
 
+  const syncBadgeLabel =
+    syncStatus === 'guardando'
+      ? 'Guardando en nube...'
+      : syncStatus === 'sincronizado'
+      ? 'Nube activa'
+      : syncStatus === 'sin-conexion'
+      ? 'Modo local'
+      : 'Conectando...';
+
   return (
     <div className={darkMode ? 'dark' : ''}>
       <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 pb-20 md:pb-8 transition-colors">
@@ -828,8 +992,16 @@ export default function App() {
               </div>
               <div>
                 <span className="font-bold text-lg tracking-tight">SobresFlow</span>
-                <span className="hidden sm:inline-block ml-2 text-xs px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
-                  Zero-Based Envelopes
+                <span
+                  className={`hidden sm:inline-block ml-2 text-xs px-2 py-0.5 rounded-full ${
+                    syncStatus === 'sincronizado'
+                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                      : syncStatus === 'guardando'
+                      ? 'bg-blue-500/10 text-blue-700 dark:text-blue-400'
+                      : 'bg-amber-500/10 text-amber-700 dark:text-amber-400'
+                  }`}
+                >
+                  {syncBadgeLabel}
                 </span>
               </div>
             </div>
