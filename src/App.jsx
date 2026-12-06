@@ -29,7 +29,14 @@ const SHARED_SPACE_ID = 'hogar-principal';
 const TABLE_NAME = 'sobresflow_spaces';
 const STORAGE_KEY = 'sobresflow_full_v1';
 
-const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  global: {
+    headers: {
+      apikey: SUPABASE_ANON_KEY,
+      Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+    },
+  },
+});
 
 const ICONS = [
   '🏠',
