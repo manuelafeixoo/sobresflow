@@ -21,6 +21,7 @@ import {
   Sparkles,
   PiggyBank,
   Landmark,
+  Scale,
 } from 'lucide-react';
 
 const SUPABASE_URL = 'https://fuvqysijitzfirsefilt.supabase.co';
@@ -154,11 +155,14 @@ const INITIAL_DATA = {
 const eur = (n) =>
   new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(Number(n) || 0);
 
+const roundMoney = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
 const uid = (prefix) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
 const normalizeState = (rawObj) => ({
   ...INITIAL_DATA,
   ...(rawObj || {}),
+  unallocated: roundMoney(rawObj?.unallocated ?? INITIAL_DATA.unallocated),
   accounts: Array.isArray(rawObj?.accounts) ? rawObj.accounts : INITIAL_DATA.accounts,
   envelopes: Array.isArray(rawObj?.envelopes) ? rawObj.envelopes : INITIAL_DATA.envelopes,
   transactions: Array.isArray(rawObj?.transactions)
@@ -213,7 +217,6 @@ export default function App() {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(remoteState));
           setSyncStatus('sincronizado');
         } else {
-          // Crear fila inicial del espacio compartido si todavía no existe
           const fallbackLocal = normalizeState(
             (() => {
               try {
@@ -388,15 +391,29 @@ export default function App() {
 
   // Totals & accounting check
   const totalAccounts = useMemo(
-    () => state.accounts.reduce((s, a) => s + Number(a.balance || 0), 0),
+    () => roundMoney(state.accounts.reduce((s, a) => s + Number(a.balance || 0), 0)),
     [state.accounts]
   );
   const totalEnvelopes = useMemo(
-    () => state.envelopes.reduce((s, e) => s + Number(e.balance || 0), 0),
+    () => roundMoney(state.envelopes.reduce((s, e) => s + Number(e.balance || 0), 0)),
     [state.envelopes]
   );
-  const allocatedPlusUnallocated = totalEnvelopes + Number(state.unallocated || 0);
-  const isBalanced = Math.abs(totalAccounts - allocatedPlusUnallocated) < 0.01;
+  const unallocatedNum = roundMoney(state.unallocated || 0);
+  const allocatedPlusUnallocated = roundMoney(totalEnvelopes + unallocatedNum);
+  const accountingDiff = roundMoney(totalAccounts - allocatedPlusUnallocated);
+  const isBalanced = Math.abs(accountingDiff) < 0.01;
+
+  // Ajusta automáticamente Dinero Sin Asignar para que cuadre con Total en Cuentas
+  const handleReconcileUnallocated = () => {
+    setState((prev) => {
+      const accSum = roundMoney(prev.accounts.reduce((s, a) => s + Number(a.balance || 0), 0));
+      const envSum = roundMoney(prev.envelopes.reduce((s, e) => s + Number(e.balance || 0), 0));
+      return {
+        ...prev,
+        unallocated: roundMoney(accSum - envSum),
+      };
+    });
+  };
 
   // Filtered & sorted envelopes
   const visibleEnvelopes = useMemo(() => {
@@ -451,29 +468,34 @@ export default function App() {
 
     if (tx.type === 'income') {
       nextAccounts = nextAccounts.map((a) =>
-        a.id === tx.accountId ? { ...a, balance: Number(a.balance) + amt } : a
+        a.id === tx.accountId ? { ...a, balance: roundMoney(Number(a.balance) + amt) } : a
       );
-      nextUnallocated += amt;
+      nextUnallocated = roundMoney(nextUnallocated + amt);
     } else if (tx.type === 'expense') {
       nextAccounts = nextAccounts.map((a) =>
-        a.id === tx.accountId ? { ...a, balance: Number(a.balance) - amt } : a
+        a.id === tx.accountId ? { ...a, balance: roundMoney(Number(a.balance) - amt) } : a
       );
       if (tx.envelopeId) {
         nextEnvelopes = nextEnvelopes.map((e) =>
-          e.id === tx.envelopeId ? { ...e, balance: Number(e.balance) - amt } : e
+          e.id === tx.envelopeId ? { ...e, balance: roundMoney(Number(e.balance) - amt) } : e
         );
       } else {
-        nextUnallocated -= amt;
+        nextUnallocated = roundMoney(nextUnallocated - amt);
       }
     } else if (tx.type === 'transfer') {
       nextAccounts = nextAccounts.map((a) => {
-        if (a.id === tx.fromAccountId) return { ...a, balance: Number(a.balance) - amt };
-        if (a.id === tx.toAccountId) return { ...a, balance: Number(a.balance) + amt };
+        if (a.id === tx.fromAccountId) return { ...a, balance: roundMoney(Number(a.balance) - amt) };
+        if (a.id === tx.toAccountId) return { ...a, balance: roundMoney(Number(a.balance) + amt) };
         return a;
       });
     }
 
-    return { ...prev, accounts: nextAccounts, envelopes: nextEnvelopes, unallocated: nextUnallocated };
+    return {
+      ...prev,
+      accounts: nextAccounts,
+      envelopes: nextEnvelopes,
+      unallocated: roundMoney(nextUnallocated),
+    };
   };
 
   const handleSaveTx = (e) => {
@@ -571,10 +593,10 @@ export default function App() {
 
     setState((prev) => ({
       ...prev,
-      unallocated: Number(prev.unallocated || 0) - totalToAssign,
+      unallocated: roundMoney(Number(prev.unallocated || 0) - totalToAssign),
       envelopes: prev.envelopes.map((env) => {
         const add = parseFloat(fillAmounts[env.id]) || 0;
-        return add > 0 ? { ...env, balance: Number(env.balance || 0) + add } : env;
+        return add > 0 ? { ...env, balance: roundMoney(Number(env.balance || 0) + add) } : env;
       }),
     }));
     setFillModalOpen(false);
@@ -596,8 +618,10 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       envelopes: prev.envelopes.map((env) => {
-        if (env.id === fromEnvId) return { ...env, balance: Number(env.balance || 0) - amt };
-        if (env.id === toEnvId) return { ...env, balance: Number(env.balance || 0) + amt };
+        if (env.id === fromEnvId)
+          return { ...env, balance: roundMoney(Number(env.balance || 0) - amt) };
+        if (env.id === toEnvId)
+          return { ...env, balance: roundMoney(Number(env.balance || 0) + amt) };
         return env;
       }),
     }));
@@ -678,7 +702,7 @@ export default function App() {
       const returned = Number(target?.balance || 0);
       return {
         ...prev,
-        unallocated: Number(prev.unallocated || 0) + returned,
+        unallocated: roundMoney(Number(prev.unallocated || 0) + returned),
         envelopes: prev.envelopes.filter((e) => e.id !== envId),
       };
     });
@@ -691,10 +715,10 @@ export default function App() {
     const bal = parseFloat(accBalance) || 0;
     setState((prev) => ({
       ...prev,
-      unallocated: Number(prev.unallocated || 0) + bal,
+      unallocated: roundMoney(Number(prev.unallocated || 0) + bal),
       accounts: [
         ...prev.accounts,
-        { id: uid('acc'), name: accName.trim(), type: accType, balance: bal },
+        { id: uid('acc'), name: accName.trim(), type: accType, balance: roundMoney(bal) },
       ],
     }));
     setAccName('');
@@ -711,14 +735,14 @@ export default function App() {
   const handleSaveEditAccount = (e) => {
     e.preventDefault();
     if (!editingAccId || !editAccName.trim()) return;
-    const nextBal = parseFloat(editAccBalance) || 0;
+    const nextBal = roundMoney(parseFloat(editAccBalance) || 0);
 
     setState((prev) => {
       const target = prev.accounts.find((a) => a.id === editingAccId);
-      const diff = nextBal - Number(target?.balance || 0);
+      const diff = roundMoney(nextBal - Number(target?.balance || 0));
       return {
         ...prev,
-        unallocated: Number(prev.unallocated || 0) + diff,
+        unallocated: roundMoney(Number(prev.unallocated || 0) + diff),
         accounts: prev.accounts.map((a) =>
           a.id === editingAccId
             ? { ...a, name: editAccName.trim(), type: editAccType, balance: nextBal }
@@ -736,7 +760,7 @@ export default function App() {
       const bal = Number(target?.balance || 0);
       return {
         ...prev,
-        unallocated: Number(prev.unallocated || 0) - bal,
+        unallocated: roundMoney(Number(prev.unallocated || 0) - bal),
         accounts: prev.accounts.filter((a) => a.id !== accId),
         transactions: prev.transactions.filter(
           (t) => t.accountId !== accId && t.fromAccountId !== accId && t.toAccountId !== accId
@@ -863,7 +887,7 @@ export default function App() {
           const needed = Math.max(0, Number(env.budget || 0) - Number(env.balance || 0));
           const take = Math.min(nextUnallocated, needed);
           nextUnallocated -= take;
-          return { ...env, balance: Number(env.balance || 0) + take };
+          return { ...env, balance: roundMoney(Number(env.balance || 0) + take) };
         });
       }
 
@@ -879,7 +903,7 @@ export default function App() {
 
       return {
         ...prev,
-        unallocated: nextUnallocated,
+        unallocated: roundMoney(nextUnallocated),
         envelopes: nextEnvelopes,
         monthClosures: [closureRecord, ...(prev.monthClosures || [])],
       };
@@ -915,6 +939,10 @@ export default function App() {
   };
 
   const handleFactoryReset = () => {
+    const confirmed = window.confirm(
+      '¿Seguro que quieres reiniciar a los datos de ejemplo iniciales? Se perderán tus sobres y movimientos actuales si no has exportado un JSON.'
+    );
+    if (!confirmed) return;
     localStorage.removeItem(STORAGE_KEY);
     setState(INITIAL_DATA);
   };
@@ -1093,11 +1121,24 @@ export default function App() {
                   Total en Cuentas
                 </p>
                 <p className="text-2xl font-bold mt-1">{eur(totalAccounts)}</p>
-                <p className={`text-xs mt-1 ${isBalanced ? 'text-emerald-600' : 'text-amber-600'}`}>
-                  {isBalanced
-                    ? '✓ Cuadre contable exacto'
-                    : `Diferencia: ${eur(totalAccounts - allocatedPlusUnallocated)}`}
-                </p>
+                {isBalanced ? (
+                  <p className="text-xs mt-1 text-emerald-600">✓ Cuadre contable exacto</p>
+                ) : (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-amber-600 font-medium">
+                      Diferencia: {eur(accountingDiff)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleReconcileUnallocated}
+                      className="text-[11px] px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 font-medium inline-flex items-center gap-1"
+                      title="Ajustar Dinero Sin Asignar para que cuadre con Total en Cuentas"
+                    >
+                      <Scale className="w-3 h-3" />
+                      <span>Cuadrar Sin Asignar</span>
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
@@ -1115,7 +1156,7 @@ export default function App() {
                   Dinero Sin Asignar
                 </p>
                 <p className="text-2xl font-bold mt-1 text-emerald-600 dark:text-emerald-400">
-                  {eur(state.unallocated)}
+                  {eur(unallocatedNum)}
                 </p>
                 <p className="text-xs text-slate-400 mt-1">Listo para repartir en sobres</p>
               </div>
