@@ -24,7 +24,22 @@ import {
 
 const STORAGE_KEY = 'sobresflow_full_v1';
 
-const ICONS = ['🏠', '🛒', '🎬', '🚌', '✈️', '💡', '💊', '🎁', '🐷', '🍽️'];
+const ICONS = [
+  '🏠',
+  '🛒',
+  '🎬',
+  '🚌',
+  '✈️',
+  '💡',
+  '💊',
+  '🎁',
+  '🐷',
+  '🍽️',
+  '🧸',
+  '🔁',
+  '📚',
+  '🛠️',
+];
 const COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4', '#ef4444'];
 
 const INITIAL_DATA = {
@@ -198,11 +213,17 @@ export default function App() {
   const [filterAcc, setFilterAcc] = useState('all');
   const [filterDateFrom, setFilterDateFrom] = useState('');
 
-  // New account & recurring state
+  // New account & edit account state
   const [accName, setAccName] = useState('');
   const [accType, setAccType] = useState('bank');
   const [accBalance, setAccBalance] = useState('');
 
+  const [editingAccId, setEditingAccId] = useState(null);
+  const [editAccName, setEditAccName] = useState('');
+  const [editAccType, setEditAccType] = useState('bank');
+  const [editAccBalance, setEditAccBalance] = useState('');
+
+  // Recurring state
   const [recType, setRecType] = useState('expense');
   const [recAmount, setRecAmount] = useState('');
   const [recConcept, setRecConcept] = useState('');
@@ -334,8 +355,7 @@ export default function App() {
         id: editingTxId || uid('tx'),
         type: txMode,
         amount: amt,
-        concept:
-          txConcept.trim() || (txMode === 'income' ? 'Ingreso' : 'Gasto'),
+        concept: txConcept.trim() || (txMode === 'income' ? 'Ingreso' : 'Gasto'),
         date: txDate,
         accountId: txAccountId || prev.accounts[0]?.id,
         envelopeId: txMode === 'expense' ? txEnvelopeId : null,
@@ -509,7 +529,7 @@ export default function App() {
     });
   };
 
-  // Accounts
+  // Accounts: add / edit / delete
   const handleAddAccount = (e) => {
     e.preventDefault();
     if (!accName.trim()) return;
@@ -524,6 +544,50 @@ export default function App() {
     }));
     setAccName('');
     setAccBalance('');
+  };
+
+  const startEditAccount = (acc) => {
+    setEditingAccId(acc.id);
+    setEditAccName(acc.name);
+    setEditAccType(acc.type);
+    setEditAccBalance(String(acc.balance));
+  };
+
+  const handleSaveEditAccount = (e) => {
+    e.preventDefault();
+    if (!editingAccId || !editAccName.trim()) return;
+    const nextBal = parseFloat(editAccBalance) || 0;
+
+    setState((prev) => {
+      const target = prev.accounts.find((a) => a.id === editingAccId);
+      const diff = nextBal - Number(target?.balance || 0);
+      return {
+        ...prev,
+        unallocated: Number(prev.unallocated || 0) + diff,
+        accounts: prev.accounts.map((a) =>
+          a.id === editingAccId
+            ? { ...a, name: editAccName.trim(), type: editAccType, balance: nextBal }
+            : a
+        ),
+      };
+    });
+    setEditingAccId(null);
+  };
+
+  const handleDeleteAccount = (accId) => {
+    setState((prev) => {
+      if (prev.accounts.length <= 1) return prev;
+      const target = prev.accounts.find((a) => a.id === accId);
+      const bal = Number(target?.balance || 0);
+      return {
+        ...prev,
+        unallocated: Number(prev.unallocated || 0) - bal,
+        accounts: prev.accounts.filter((a) => a.id !== accId),
+        transactions: prev.transactions.filter(
+          (t) => t.accountId !== accId && t.fromAccountId !== accId && t.toAccountId !== accId
+        ),
+      };
+    });
   };
 
   // Recurring
@@ -705,7 +769,8 @@ export default function App() {
     return state.transactions.filter((t) => {
       if (filterEnv !== 'all' && t.envelopeId !== filterEnv) return false;
       if (filterAcc !== 'all') {
-        const matchesAcc = t.accountId === filterAcc || t.fromAccountId === filterAcc || t.toAccountId === filterAcc;
+        const matchesAcc =
+          t.accountId === filterAcc || t.fromAccountId === filterAcc || t.toAccountId === filterAcc;
         if (!matchesAcc) return false;
       }
       if (filterDateFrom && (t.date || '') < filterDateFrom) return false;
@@ -730,7 +795,11 @@ export default function App() {
   }, [state.envelopes, currentMonthExpenses]);
 
   const maxBarVal = useMemo(
-    () => Math.max(100, ...spentByEnvelope.map((x) => Math.max(Number(x.budget || 0), Number(x.spent || 0)))),
+    () =>
+      Math.max(
+        100,
+        ...spentByEnvelope.map((x) => Math.max(Number(x.budget || 0), Number(x.spent || 0)))
+      ),
     [spentByEnvelope]
   );
 
@@ -789,7 +858,12 @@ export default function App() {
                 className="p-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 <Upload className="w-4 h-4" />
-                <input type="file" accept=".json,application/json" onChange={handleImportJSON} className="hidden" />
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleImportJSON}
+                  className="hidden"
+                />
               </label>
 
               <button
@@ -843,21 +917,31 @@ export default function App() {
             {/* Top Summary KPIs */}
             <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Total en Cuentas</p>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  Total en Cuentas
+                </p>
                 <p className="text-2xl font-bold mt-1">{eur(totalAccounts)}</p>
                 <p className={`text-xs mt-1 ${isBalanced ? 'text-emerald-600' : 'text-amber-600'}`}>
-                  {isBalanced ? '✓ Cuadre contable exacto' : `Diferencia: ${eur(totalAccounts - allocatedPlusUnallocated)}`}
+                  {isBalanced
+                    ? '✓ Cuadre contable exacto'
+                    : `Diferencia: ${eur(totalAccounts - allocatedPlusUnallocated)}`}
                 </p>
               </div>
 
               <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Asignado en Sobres</p>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  Asignado en Sobres
+                </p>
                 <p className="text-2xl font-bold mt-1">{eur(totalEnvelopes)}</p>
-                <p className="text-xs text-slate-400 mt-1">{state.envelopes.length} sobres activos</p>
+                <p className="text-xs text-slate-400 mt-1">
+                  {state.envelopes.length} sobres activos
+                </p>
               </div>
 
               <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Dinero Sin Asignar</p>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  Dinero Sin Asignar
+                </p>
                 <p className="text-2xl font-bold mt-1 text-emerald-600 dark:text-emerald-400">
                   {eur(state.unallocated)}
                 </p>
@@ -936,7 +1020,10 @@ export default function App() {
                 {/* Envelopes Grid */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {visibleEnvelopes.map((env) => {
-                    const ratio = env.budget > 0 ? Math.max(0, Math.min(100, (env.balance / env.budget) * 100)) : 0;
+                    const ratio =
+                      env.budget > 0
+                        ? Math.max(0, Math.min(100, (env.balance / env.budget) * 100))
+                        : 0;
                     const barColor =
                       env.balance <= 0
                         ? 'bg-red-500'
@@ -1009,7 +1096,9 @@ export default function App() {
                           >
                             {eur(env.balance)}
                           </span>
-                          <span className="text-xs text-slate-400">{Math.round(ratio)}% del objetivo</span>
+                          <span className="text-xs text-slate-400">
+                            {Math.round(ratio)}% del objetivo
+                          </span>
                         </div>
 
                         <div className="w-full h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
@@ -1026,7 +1115,10 @@ export default function App() {
                               <span>{goalPct.toFixed(0)}%</span>
                             </div>
                             <div className="w-full h-1.5 bg-blue-100 dark:bg-blue-950 rounded-full overflow-hidden">
-                              <div className="h-full bg-blue-500" style={{ width: `${goalPct}%` }} />
+                              <div
+                                className="h-full bg-blue-500"
+                                style={{ width: `${goalPct}%` }}
+                              />
                             </div>
                           </div>
                         )}
@@ -1043,20 +1135,100 @@ export default function App() {
                 <h1 className="text-lg font-bold">Cuentas y Cuadre Contable</h1>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {state.accounts.map((acc) => (
-                    <div
-                      key={acc.id}
-                      className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
-                    >
-                      <p className="text-xs uppercase tracking-wider text-slate-400">
-                        {acc.type === 'bank' ? 'Cuenta Bancaria' : acc.type === 'cash' ? 'Efectivo' : 'Tarjeta Crédito'}
-                      </p>
-                      <h3 className="font-semibold mt-0.5">{acc.name}</h3>
-                      <p className={`text-xl font-bold mt-2 ${acc.balance < 0 ? 'text-red-500' : ''}`}>
-                        {eur(acc.balance)}
-                      </p>
-                    </div>
-                  ))}
+                  {state.accounts.map((acc) => {
+                    const isEditing = editingAccId === acc.id;
+                    return (
+                      <div
+                        key={acc.id}
+                        className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2"
+                      >
+                        {isEditing ? (
+                          <form onSubmit={handleSaveEditAccount} className="space-y-2 text-sm">
+                            <input
+                              type="text"
+                              required
+                              value={editAccName}
+                              onChange={(e) => setEditAccName(e.target.value)}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent"
+                            />
+                            <select
+                              value={editAccType}
+                              onChange={(e) => setEditAccType(e.target.value)}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                            >
+                              <option value="bank">Bancaria</option>
+                              <option value="cash">Efectivo</option>
+                              <option value="credit">Tarjeta de Crédito</option>
+                            </select>
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={editAccBalance}
+                              onChange={(e) => setEditAccBalance(e.target.value)}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent"
+                            />
+                            <div className="flex justify-end gap-1.5 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => setEditingAccId(null)}
+                                className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs"
+                              >
+                                Cancelar
+                              </button>
+                              <button
+                                type="submit"
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium"
+                              >
+                                Guardar
+                              </button>
+                            </div>
+                          </form>
+                        ) : (
+                          <>
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <p className="text-xs uppercase tracking-wider text-slate-400">
+                                  {acc.type === 'bank'
+                                    ? 'Cuenta Bancaria'
+                                    : acc.type === 'cash'
+                                    ? 'Efectivo'
+                                    : 'Tarjeta Crédito'}
+                                </p>
+                                <h3 className="font-semibold mt-0.5">{acc.name}</h3>
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => startEditAccount(acc)}
+                                  className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500"
+                                  title="Editar cuenta"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                {state.accounts.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteAccount(acc.id)}
+                                    className="p-1.5 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40 text-red-500"
+                                    title="Eliminar cuenta"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <p
+                              className={`text-xl font-bold pt-1 ${
+                                acc.balance < 0 ? 'text-red-500' : ''
+                              }`}
+                            >
+                              {eur(acc.balance)}
+                            </p>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
 
                 <form
@@ -1156,7 +1328,9 @@ export default function App() {
 
                 <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800">
                   {filteredTx.length === 0 && (
-                    <p className="p-6 text-center text-sm text-slate-400">No hay movimientos con estos filtros.</p>
+                    <p className="p-6 text-center text-sm text-slate-400">
+                      No hay movimientos con estos filtros.
+                    </p>
                   )}
                   {filteredTx.map((tx) => {
                     const env = state.envelopes.find((e) => e.id === tx.envelopeId);
@@ -1293,7 +1467,8 @@ export default function App() {
                       <div>
                         <p className="font-medium text-sm">{rec.concept}</p>
                         <p className="text-xs text-slate-400">
-                          Día {rec.dayOfMonth} · {rec.type === 'income' ? 'Ingreso' : 'Gasto'} · {eur(rec.amount)}
+                          Día {rec.dayOfMonth} · {rec.type === 'income' ? 'Ingreso' : 'Gasto'} ·{' '}
+                          {eur(rec.amount)}
                         </p>
                       </div>
                       <button
@@ -1320,8 +1495,14 @@ export default function App() {
                     <h2 className="font-semibold text-sm">Presupuestado vs. Gastado</h2>
                     <div className="space-y-3">
                       {spentByEnvelope.map((item) => {
-                        const bPct = Math.min(100, (Number(item.budget || 0) / maxBarVal) * 100);
-                        const sPct = Math.min(100, (Number(item.spent || 0) / maxBarVal) * 100);
+                        const bPct = Math.min(
+                          100,
+                          (Number(item.budget || 0) / maxBarVal) * 100
+                        );
+                        const sPct = Math.min(
+                          100,
+                          (Number(item.spent || 0) / maxBarVal) * 100
+                        );
                         return (
                           <div key={item.id} className="space-y-1">
                             <div className="flex justify-between text-xs">
@@ -1329,16 +1510,23 @@ export default function App() {
                                 {item.icon} {item.name}
                               </span>
                               <span>
-                                Gastado: <strong>{eur(item.spent)}</strong> / Obj: {eur(item.budget)}
+                                Gastado: <strong>{eur(item.spent)}</strong> / Obj:{' '}
+                                {eur(item.budget)}
                               </span>
                             </div>
                             <div className="h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                              <div className="h-full bg-slate-300 dark:bg-slate-600" style={{ width: `${bPct}%` }} />
+                              <div
+                                className="h-full bg-slate-300 dark:bg-slate-600"
+                                style={{ width: `${bPct}%` }}
+                              />
                             </div>
                             <div className="h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                               <div
                                 className="h-full"
-                                style={{ width: `${sPct}%`, backgroundColor: item.color || '#10b981' }}
+                                style={{
+                                  width: `${sPct}%`,
+                                  backgroundColor: item.color || '#10b981',
+                                }}
                               />
                             </div>
                           </div>
@@ -1403,7 +1591,10 @@ export default function App() {
 
                       <div className="flex-1 w-full space-y-2 text-xs">
                         {spentByEnvelope.map((x) => {
-                          const pct = totalDonutSpent > 0 ? ((x.spent / totalDonutSpent) * 100).toFixed(1) : '0.0';
+                          const pct =
+                            totalDonutSpent > 0
+                              ? ((x.spent / totalDonutSpent) * 100).toFixed(1)
+                              : '0.0';
                           return (
                             <div key={x.id} className="flex items-center justify-between">
                               <span className="flex items-center gap-2">
@@ -1428,13 +1619,18 @@ export default function App() {
                 <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
                   <h2 className="font-semibold text-sm">Historial de Cierres Mensuales</h2>
                   {(state.monthClosures || []).length === 0 ? (
-                    <p className="text-xs text-slate-400">Aún no se ha registrado ningún cierre mensual.</p>
+                    <p className="text-xs text-slate-400">
+                      Aún no se ha registrado ningún cierre mensual.
+                    </p>
                   ) : (
                     <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
                       {state.monthClosures.map((c) => (
                         <div key={c.id} className="py-2 flex flex-wrap justify-between gap-2">
                           <span className="font-medium">
-                            Mes {c.month} · {c.mode === 'rollover' ? 'Acumular (Rollover)' : 'Reset a Sin Asignar'}
+                            Mes {c.month} ·{' '}
+                            {c.mode === 'rollover'
+                              ? 'Acumular (Rollover)'
+                              : 'Reset a Sin Asignar'}
                           </span>
                           <span>
                             Gastado: {eur(c.spent)} · Sobrante previo: {eur(c.leftover)}
@@ -1532,7 +1728,9 @@ export default function App() {
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-500 mb-1">Concepto / Comercio / Fuente</label>
+                  <label className="block text-xs text-slate-500 mb-1">
+                    Concepto / Comercio / Fuente
+                  </label>
                   <input
                     type="text"
                     value={txConcept}
@@ -1652,7 +1850,8 @@ export default function App() {
                 <div>
                   <h2 className="font-bold text-base">Llenar Sobres</h2>
                   <p className="text-xs text-slate-500">
-                    Disponible sin asignar: <strong className="text-emerald-600">{eur(state.unallocated)}</strong>
+                    Disponible sin asignar:{' '}
+                    <strong className="text-emerald-600">{eur(state.unallocated)}</strong>
                   </p>
                 </div>
                 <button type="button" onClick={() => setFillModalOpen(false)}>
@@ -1798,7 +1997,9 @@ export default function App() {
               className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4"
             >
               <div className="flex items-center justify-between">
-                <h2 className="font-bold text-base">{editingEnvId ? 'Editar Sobre' : 'Nuevo Sobre'}</h2>
+                <h2 className="font-bold text-base">
+                  {editingEnvId ? 'Editar Sobre' : 'Nuevo Sobre'}
+                </h2>
                 <button type="button" onClick={() => setEnvFormOpen(false)}>
                   <X className="w-4 h-4" />
                 </button>
@@ -1818,7 +2019,9 @@ export default function App() {
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-500 mb-1">Presupuesto mensual objetivo (€)</label>
+                  <label className="block text-xs text-slate-500 mb-1">
+                    Presupuesto mensual objetivo (€)
+                  </label>
                   <input
                     type="number"
                     step="0.01"
@@ -1859,7 +2062,9 @@ export default function App() {
                         type="button"
                         onClick={() => setEnvColor(col)}
                         className={`w-7 h-7 rounded-full flex items-center justify-center ${
-                          envColor === col ? 'ring-2 ring-offset-2 ring-slate-900 dark:ring-white' : ''
+                          envColor === col
+                            ? 'ring-2 ring-offset-2 ring-slate-900 dark:ring-white'
+                            : ''
                         }`}
                         style={{ backgroundColor: col }}
                       >
@@ -1880,7 +2085,9 @@ export default function App() {
 
                 {envIsGoal && (
                   <div>
-                    <label className="block text-xs text-slate-500 mb-1">Importe de meta objetivo (€)</label>
+                    <label className="block text-xs text-slate-500 mb-1">
+                      Importe de meta objetivo (€)
+                    </label>
                     <input
                       type="number"
                       step="0.01"
@@ -1928,9 +2135,15 @@ export default function App() {
               </div>
 
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 text-xs space-y-1">
-                <p>Objetivo total del mes: <strong>{eur(totalBudgeted)}</strong></p>
-                <p>Gastado este mes: <strong>{eur(totalSpentCurrentMonth)}</strong></p>
-                <p>Saldo actual en sobres: <strong>{eur(totalEnvelopes)}</strong></p>
+                <p>
+                  Objetivo total del mes: <strong>{eur(totalBudgeted)}</strong>
+                </p>
+                <p>
+                  Gastado este mes: <strong>{eur(totalSpentCurrentMonth)}</strong>
+                </p>
+                <p>
+                  Saldo actual en sobres: <strong>{eur(totalEnvelopes)}</strong>
+                </p>
               </div>
 
               <div className="space-y-2 text-sm">
@@ -1969,7 +2182,9 @@ export default function App() {
                   />
                   <div>
                     <p className="font-medium">Devolver sobrantes a "Sin asignar" (Reset)</p>
-                    <p className="text-xs text-slate-500">Pone a 0 el saldo de sobres y lo pasa al fondo común.</p>
+                    <p className="text-xs text-slate-500">
+                      Pone a 0 el saldo de sobres y lo pasa al fondo común.
+                    </p>
                   </div>
                 </label>
 
