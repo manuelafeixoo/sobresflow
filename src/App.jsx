@@ -697,15 +697,28 @@ export default function App() {
   };
 
   const deleteEnvelope = (envId) => {
+    const target = state.envelopes.find((e) => e.id === envId);
+    if (!target) return;
+    const confirmed = window.confirm(
+      `¿Seguro que quieres eliminar el sobre "${target.name}"? Su saldo (${eur(
+        target.balance
+      )}) volverá a Dinero Sin Asignar.`
+    );
+    if (!confirmed) return;
+
     setState((prev) => {
-      const target = prev.envelopes.find((e) => e.id === envId);
-      const returned = Number(target?.balance || 0);
+      const found = prev.envelopes.find((e) => e.id === envId);
+      const returned = Number(found?.balance || 0);
       return {
         ...prev,
         unallocated: roundMoney(Number(prev.unallocated || 0) + returned),
         envelopes: prev.envelopes.filter((e) => e.id !== envId),
       };
     });
+    if (editingEnvId === envId) {
+      setEnvFormOpen(false);
+      setEditingEnvId(null);
+    }
   };
 
   // Accounts: add / edit / delete
@@ -754,10 +767,18 @@ export default function App() {
   };
 
   const handleDeleteAccount = (accId) => {
+    if (state.accounts.length <= 1) return;
+    const target = state.accounts.find((a) => a.id === accId);
+    if (!target) return;
+    const confirmed = window.confirm(
+      `¿Seguro que quieres eliminar la cuenta "${target.name}"? Se eliminarán también sus movimientos asociados.`
+    );
+    if (!confirmed) return;
+
     setState((prev) => {
       if (prev.accounts.length <= 1) return prev;
-      const target = prev.accounts.find((a) => a.id === accId);
-      const bal = Number(target?.balance || 0);
+      const found = prev.accounts.find((a) => a.id === accId);
+      const bal = Number(found?.balance || 0);
       return {
         ...prev,
         unallocated: roundMoney(Number(prev.unallocated || 0) - bal),
@@ -767,6 +788,9 @@ export default function App() {
         ),
       };
     });
+    if (editingAccId === accId) {
+      setEditingAccId(null);
+    }
   };
 
   // Recurring
@@ -1286,14 +1310,6 @@ export default function App() {
                             >
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => deleteEnvelope(env.id)}
-                              className="p-1.5 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40 text-red-500"
-                              title="Eliminar sobre"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
                           </div>
                         </div>
 
@@ -1380,20 +1396,34 @@ export default function App() {
                               onChange={(e) => setEditAccBalance(e.target.value)}
                               className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent"
                             />
-                            <div className="flex justify-end gap-1.5 pt-1">
-                              <button
-                                type="button"
-                                onClick={() => setEditingAccId(null)}
-                                className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs"
-                              >
-                                Cancelar
-                              </button>
-                              <button
-                                type="submit"
-                                className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium"
-                              >
-                                Guardar
-                              </button>
+                            <div className="flex items-center justify-between gap-1.5 pt-1">
+                              {state.accounts.length > 1 ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteAccount(acc.id)}
+                                  className="px-2.5 py-1 rounded-lg text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-medium inline-flex items-center gap-1"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Eliminar</span>
+                                </button>
+                              ) : (
+                                <span />
+                              )}
+                              <div className="flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingAccId(null)}
+                                  className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs"
+                                >
+                                  Cancelar
+                                </button>
+                                <button
+                                  type="submit"
+                                  className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium"
+                                >
+                                  Guardar
+                                </button>
+                              </div>
                             </div>
                           </form>
                         ) : (
@@ -1418,16 +1448,6 @@ export default function App() {
                                 >
                                   <Pencil className="w-3.5 h-3.5" />
                                 </button>
-                                {state.accounts.length > 1 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteAccount(acc.id)}
-                                    className="p-1.5 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40 text-red-500"
-                                    title="Eliminar cuenta"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
                               </div>
                             </div>
                             <p
@@ -2314,20 +2334,35 @@ export default function App() {
                 )}
               </div>
 
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setEnvFormOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-sm"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium"
-                >
-                  Guardar sobre
-                </button>
+              <div className="flex items-center justify-between gap-2 pt-2">
+                {editingEnvId ? (
+                  <button
+                    type="button"
+                    onClick={() => deleteEnvelope(editingEnvId)}
+                    className="px-3 py-2 rounded-xl text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-medium inline-flex items-center gap-1.5"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Eliminar sobre</span>
+                  </button>
+                ) : (
+                  <span />
+                )}
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEnvFormOpen(false)}
+                    className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-sm"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium"
+                  >
+                    Guardar sobre
+                  </button>
+                </div>
               </div>
             </form>
           </div>
